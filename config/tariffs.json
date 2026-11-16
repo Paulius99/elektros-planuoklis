@@ -1,0 +1,12 @@
+{
+  "vat": "0.21",
+  "zone_prices": {
+    "one_zone": {
+      "price": "0.11132"
+    },
+    "two_zones": {
+      "day_price": "0.12947",
+      "night_price": "0.07139"
+    }
+  }
+}

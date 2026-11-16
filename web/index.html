@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="lt">
+<head>
+  <meta charset="utf-8">
+  <title>Elektros planuoklis</title>
+  <style>
+    body { font-family: sans-serif; max-width: 900px; margin: 2em auto; }
+    table { border-collapse: collapse; margin: 1em 0; }
+    td, th { border: 1px solid #ccc; padding: 4px 8px; }
+    #errors { color: #c00; }
+  </style>
+</head>
+<body>
+  <h1>Elektros prietaisų įjungimo planuoklis</h1>
+
+  <label>Namų ūkis:
+    <select id="household" onchange="loadAppliances()">
+      <option value="1">1</option>
+      <option value="2">2</option>
+    </select>
+  </label>
+
+  <p>Plano diena: <span id="day"></span></p>
+
+  <table>
+    <thead>
+      <tr><th></th><th>ID</th><th>Prietaisas</th><th>Lango pradžia</th><th>Lango pabaiga</th></tr>
+    </thead>
+    <tbody id="appliances"></tbody>
+  </table>
+
+  <button onclick="createPlan()">Sudaryti planą</button>
+
+  <h2>Planas</h2>
+  <ul id="plans"></ul>
+  <ul id="errors"></ul>
+
+  <script>
+    const DAY = "2026-11-11";
+
+    function requestHeaders() {
+      return {
+        "X-Household-Id": document.getElementById("household").value,
+        "Content-Type": "application/json",
+      };
+    }
+
+    async function loadAppliances() {
+      const response = await fetch("/appliances", { headers: requestHeaders() });
+      const appliances = await response.json();
+      document.getElementById("appliances").innerHTML = appliances.map(appliance => `
+        <tr>
+          <td><input type="checkbox" value="${appliance.id}"></td>
+          <td>${appliance.id}</td>
+          <td>${appliance.name}, ${appliance.power_kw} kW, ${appliance.duration_minutes} min.</td>
+          <td><input type="time" value="00:00"></td>
+          <td><input type="time" value="02:00"></td>
+        </tr>`).join("");
+    }
+
+    function planItems() {
+      const items = [];
+      for (const row of document.querySelectorAll("#appliances tr")) {
+        const [checkbox, windowStart, windowEnd] = row.querySelectorAll("input");
+        if (checkbox.checked) {
+          items.push({ appliance_id: Number(checkbox.value), window_start: `${DAY}T${windowStart.value}`, window_end: `${DAY}T${windowEnd.value}` });
+        }
+      }
+      return items;
+    }
+
+    async function createPlan() {
+      const response = await fetch("/plan", {
+        method: "POST",
+        headers: requestHeaders(),
+        body: JSON.stringify(planItems()),
+      });
+      const result = await response.json();
+      if (response.ok) {
+        showPlan(result.plans.map(plan => plan.explanation), result.errors.map(error => `${error.appliance}: ${error.message}`));
+      } else {
+        showPlan([], [typeof result.detail === "string" ? result.detail : "Neteisingi duomenys"]);
+      }
+    }
+
+    function showPlan(explanations, errors) {
+      document.getElementById("plans").innerHTML = explanations.map(text => `<li>${text}</li>`).join("");
+      document.getElementById("errors").innerHTML = errors.map(text => `<li>${text}</li>`).join("");
+    }
+
+    document.getElementById("day").textContent = DAY;
+    loadAppliances();
+  </script>
+</body>
+</html>
