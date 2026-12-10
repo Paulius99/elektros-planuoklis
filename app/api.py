@@ -1,13 +1,15 @@
 import json
 from datetime import datetime
 from decimal import Decimal
+from os import environ
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.households import Appliance, Household, load_repository
+from app.database import PostgresHouseholdRepository
+from app.households import Appliance, Household, HouseholdRepository
 from app.intervals import LOCAL_TIME_ZONE
 from app.models import ApplianceRequest, Plan
 from app.planner import Planner
@@ -18,8 +20,9 @@ PROJECT_DIR = Path(__file__).parent.parent
 TARIFF_CONFIG = json.loads((PROJECT_DIR / "config" / "tariffs.json").read_text(encoding="utf-8"))
 NOT_FOUND = 404
 
+Repository = PostgresHouseholdRepository | HouseholdRepository
+
 app = FastAPI(title="Elektros prietaisų įjungimo planuoklis")
-repository = load_repository(PROJECT_DIR / "data" / "households.json")
 price_provider = FilePriceProvider(PROJECT_DIR / "data" / "exchange_prices.json")
 
 
@@ -36,7 +39,14 @@ class PlanItem(BaseModel):
     window_end: datetime
 
 
-def current_household(x_household_id: int = Header()) -> Household:
+def get_repository() -> Repository:
+    return PostgresHouseholdRepository(environ["DATABASE_URL"])
+
+
+def current_household(
+    x_household_id: int = Header(),
+    repository: Repository = Depends(get_repository),
+) -> Household:
     household = repository.find_household(x_household_id)
     if household is None:
         raise HTTPException(status_code=NOT_FOUND, detail="Namų ūkis nerastas")
@@ -49,7 +59,10 @@ def show_page():
 
 
 @app.get("/appliances")
-def list_appliances(household: Household = Depends(current_household)):
+def list_appliances(
+    household: Household = Depends(current_household),
+    repository: Repository = Depends(get_repository),
+):
     return [_appliance_json(appliance) for appliance in repository.list_appliances(household.id)]
 
 
@@ -58,6 +71,7 @@ def update_appliance(
     appliance_id: int,
     profile: ApplianceProfile,
     household: Household = Depends(current_household),
+    repository: Repository = Depends(get_repository),
 ):
     changed = Appliance(
         appliance_id,
@@ -73,14 +87,18 @@ def update_appliance(
 
 
 @app.post("/plan")
-def create_plan(items: list[PlanItem], household: Household = Depends(current_household)):
-    requests = [_to_request(item, household) for item in items]
+def create_plan(
+    items: list[PlanItem],
+    household: Household = Depends(current_household),
+    repository: Repository = Depends(get_repository),
+):
+    requests = [_to_request(item, household, repository) for item in items]
     tariff = create_tariff(household.tariff_plan, household.margin, TARIFF_CONFIG)
     plan = Planner(tariff, price_provider.exchange_prices()).plan(requests)
     return _plan_json(plan)
 
 
-def _to_request(item: PlanItem, household: Household) -> ApplianceRequest:
+def _to_request(item: PlanItem, household: Household, repository: Repository) -> ApplianceRequest:
     appliance = repository.find_appliance(household.id, item.appliance_id)
     if appliance is None:
         raise HTTPException(status_code=NOT_FOUND, detail="Prietaisas nerastas")

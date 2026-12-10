@@ -1,7 +1,5 @@
-import json
 from dataclasses import dataclass
 from decimal import Decimal
-from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -20,6 +18,12 @@ class Appliance:
     power_kw: Decimal
     duration_minutes: int
     interruptible: bool
+
+
+@dataclass(frozen=True)
+class User:
+    household_id: int
+    role: str
 
 
 class HouseholdRepository:
@@ -50,24 +54,6 @@ class HouseholdRepository:
         self._appliances[self._appliances.index(current)] = changed
         return True
 
-
-def load_repository(path: Path) -> HouseholdRepository:
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    households = [_to_household(row) for row in saved["households"]]
-    appliances = [_to_appliance(row) for row in saved["appliances"]]
-    return HouseholdRepository(households, appliances)
-
-
-def _to_household(row: dict) -> Household:
-    return Household(row["id"], row["name"], row["tariff_plan"], Decimal(row["margin"]))
-
-
-def _to_appliance(row: dict) -> Appliance:
-    return Appliance(
-        row["id"],
-        row["household_id"],
-        row["name"],
-        Decimal(row["power_kw"]),
-        row["duration_minutes"],
-        row["interruptible"],
-    )
+    def update_household(self, changed: Household) -> None:
+        current = self.find_household(changed.id)
+        self._households[self._households.index(current)] = changed
