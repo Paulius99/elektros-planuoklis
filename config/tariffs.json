@@ -7,6 +7,12 @@
     "two_zones": {
       "day_price": "0.12947",
       "night_price": "0.07139"
+    },
+    "four_zones": {
+      "morning_price": "0.08349",
+      "day_price": "0.10406",
+      "evening_price": "0.14641",
+      "night_price": "0.06292"
     }
   }
 }
