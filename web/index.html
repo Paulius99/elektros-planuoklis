@@ -13,12 +13,12 @@
 <body>
   <h1>Elektros prietaisų įjungimo planuoklis</h1>
 
-  <label>Namų ūkis:
-    <select id="household" onchange="loadAppliances()">
-      <option value="1">1</option>
-      <option value="2">2</option>
-    </select>
-  </label>
+  <p>
+    <input id="username" placeholder="Vardas">
+    <input id="password" type="password" placeholder="Slaptažodis">
+    <button onclick="login()">Prisijungti</button>
+    <span id="status"></span>
+  </p>
 
   <p>Plano diena: <span id="day"></span></p>
 
@@ -37,10 +37,30 @@
 
   <script>
     const DAY = "2026-11-11";
+    let token = "";
+
+    async function login() {
+      const response = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("username").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        document.getElementById("status").textContent = result.detail;
+        return;
+      }
+      token = result.token;
+      document.getElementById("status").textContent = `Prisijungta, rolė: ${result.role}`;
+      loadAppliances();
+    }
 
     function requestHeaders() {
       return {
-        "X-Household-Id": document.getElementById("household").value,
+        "Authorization": `Bearer ${token}`,
         "Content-Type": "application/json",
       };
     }
@@ -89,7 +109,6 @@
     }
 
     document.getElementById("day").textContent = DAY;
-    loadAppliances();
   </script>
 </body>
 </html>
