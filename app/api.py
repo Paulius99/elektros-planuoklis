@@ -4,26 +4,42 @@ from decimal import Decimal
 from os import environ
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
+from app.auth import OWNER, create_token, read_token
 from app.database import PostgresHouseholdRepository
-from app.households import Appliance, Household, HouseholdRepository
+from app.households import Appliance, Household, HouseholdRepository, User
 from app.intervals import LOCAL_TIME_ZONE
 from app.models import ApplianceRequest, Plan
 from app.planner import Planner
 from app.prices import FilePriceProvider
-from app.tariffs import create_tariff
+from app.tariffs import TARIFF_CLASSES, create_tariff
 
 PROJECT_DIR = Path(__file__).parent.parent
 TARIFF_CONFIG = json.loads((PROJECT_DIR / "config" / "tariffs.json").read_text(encoding="utf-8"))
+BAD_REQUEST = 400
+UNAUTHORIZED = 401
+FORBIDDEN = 403
 NOT_FOUND = 404
 
 Repository = PostgresHouseholdRepository | HouseholdRepository
 
 app = FastAPI(title="Elektros prietaisų įjungimo planuoklis")
 price_provider = FilePriceProvider(PROJECT_DIR / "data" / "exchange_prices.json")
+bearer_token = HTTPBearer()
+
+
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
+class HouseholdSettings(BaseModel):
+    tariff_plan: str
+    margin: Decimal = Field(ge=0)
 
 
 class ApplianceProfile(BaseModel):
@@ -43,19 +59,56 @@ def get_repository() -> Repository:
     return PostgresHouseholdRepository(environ["DATABASE_URL"])
 
 
+def current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_token)) -> User:
+    user = read_token(credentials.credentials)
+    if user is None:
+        raise HTTPException(status_code=UNAUTHORIZED, detail="Prisijunkite iš naujo")
+    return user
+
+
 def current_household(
-    x_household_id: int = Header(),
+    user: User = Depends(current_user),
     repository: Repository = Depends(get_repository),
 ) -> Household:
-    household = repository.find_household(x_household_id)
+    household = repository.find_household(user.household_id)
     if household is None:
         raise HTTPException(status_code=NOT_FOUND, detail="Namų ūkis nerastas")
+    return household
+
+
+def owner_household(
+    user: User = Depends(current_user),
+    household: Household = Depends(current_household),
+) -> Household:
+    if user.role != OWNER:
+        raise HTTPException(status_code=FORBIDDEN, detail="Leidžiama tik namų ūkio savininkui")
     return household
 
 
 @app.get("/")
 def show_page():
     return FileResponse(PROJECT_DIR / "web" / "index.html")
+
+
+@app.post("/login")
+def login(credentials: Credentials, repository: Repository = Depends(get_repository)):
+    user = repository.find_user(credentials.username, credentials.password)
+    if user is None:
+        raise HTTPException(status_code=UNAUTHORIZED, detail="Neteisingas vardas arba slaptažodis")
+    return {"token": create_token(user), "role": user.role}
+
+
+@app.put("/household")
+def update_household(
+    settings: HouseholdSettings,
+    household: Household = Depends(owner_household),
+    repository: Repository = Depends(get_repository),
+):
+    if settings.tariff_plan not in TARIFF_CLASSES:
+        raise HTTPException(status_code=BAD_REQUEST, detail="Nežinomas zonų planas")
+    changed = Household(household.id, household.name, settings.tariff_plan, settings.margin)
+    repository.update_household(changed)
+    return {"tariff_plan": changed.tariff_plan, "margin": float(changed.margin)}
 
 
 @app.get("/appliances")
@@ -70,7 +123,7 @@ def list_appliances(
 def update_appliance(
     appliance_id: int,
     profile: ApplianceProfile,
-    household: Household = Depends(current_household),
+    household: Household = Depends(owner_household),
     repository: Repository = Depends(get_repository),
 ):
     changed = Appliance(
